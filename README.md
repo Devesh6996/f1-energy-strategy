@@ -516,3 +516,33 @@ Step 2g findings (22 FIA documents, rounds 1-21 testable; teammates at the same 
   (misread rows or corrected documents) are listed and replaced by the running maximum, so a drop-and-
   recover no longer creates a fake "new" element. Car numbers that only raced part of the season
   (replacement / reserve drivers) are excluded from the consistency check.
+
+
+## Step 2h - The FIA's per-track energy limits
+The regulation recharge limit is 8.5 MJ per lap, but the FIA sets it per event and per session in its
+"Power Unit Information" document. `reference/fia_energy_limits_2026.csv` now holds the values read
+from those documents (qualifying, race, race with overtake mode, MGU-K map) for rounds 1-21 except
+Zandvoort (document not found; forecast value used). Qualifying ranged from 5 MJ (Monza) to 9 MJ (China,
+Monaco, Hungary, Singapore); race from 7 MJ (Monza) to 8.5 MJ. The table's column order (race, race
+with overtake, qualifying, practice, out-laps) was checked from word positions in the PDFs.
+
+    python src\step2h_energy_limits.py                # energy use vs the limit, per track
+    python src\step2h_energy_limits.py --check-pdfs   # re-read every FIA document and compare
+
+- Only Monaco and Singapore used the "Rev 1" MGU-K map. With it, Singapore's effective drag went from
+  1.67 to 0.81 (Monaco 2.14 -> 1.20): both street-circuit drag outliers were the power map, not the cars.
+- Step 3 now uses each event's map and limits. The Monza Step 3 results used 7 MJ (qualifying) and
+  8.5 MJ (race); the real limits were 5 MJ and 7 MJ, so those numbers need a re-run.
+
+Finding - what our energy estimate really measures (honest limitation):
+- On a qualifying lap, energy deployed = energy recharged (up to the limit) + battery used (up to 4 MJ),
+  so across tracks it should rise with the limit. Our telemetry estimate does the opposite: slope -0.46
+  per MJ of limit (t -2.3, 20 tracks), and it reaches (limit - 1 MJ) at only ~10% of tracks.
+- Reason: the speed trace only shows electrical deployment where it adds speed above engine-only power.
+  Where the car is grip-limited (slow corner exits) the motor still deploys, but you can't see it in the
+  speed - and the FIA gives the HIGHEST limits to slow, braking-heavy tracks (Monaco, Hungary, Singapore).
+- So `electric_mj_*` = "electrical energy visible in the speed trace", not total energy. Comparisons at
+  the same track (teammates, same car before/after) are still valid; absolute values and comparisons
+  between very different tracks are not.
+- Super-clipping and clipping vs the limit across tracks: no clear pattern (t -1.0, -1.8) - the limit is
+  set by the FIA because of each track's layout, so the two are hard to separate.

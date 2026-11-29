@@ -1,4 +1,5 @@
-# Copies the NEWEST downloaded version of each project file into the project.
+# Copies the NEWEST downloaded version of each project file into the right project folder
+# (src\, reference\ or the project root). Looks in Downloads and in loose files in the project root.
 #
 # Why: browsers rename repeat downloads ("step2f_tyres (1).py", "(2)" ...). A wildcard Copy-Item copies
 # every match in name order, so an OLDER file can end up winning. This script picks the newest one by
@@ -7,8 +8,9 @@
 # Run from the project folder:
 #   powershell -ExecutionPolicy Bypass -File .\update_from_downloads.ps1
 
-$dl = Join-Path $HOME "Downloads"
 $project = $PSScriptRoot
+# look in Downloads AND in the project folder itself (if the browser saves downloads straight into it)
+$sources = @((Join-Path $HOME "Downloads"), $project)
 $rules = @(
     @{ Pattern = '^step.*';                  Ext = '.py';  Dest = 'src' },
     @{ Pattern = '^(README|SETUP)$';         Ext = '.md';  Dest = '.' },
@@ -19,7 +21,7 @@ $rules = @(
 
 $updated = 0
 foreach ($rule in $rules) {
-    $files = Get-ChildItem $dl -File -Filter "*$($rule.Ext)" -ErrorAction SilentlyContinue |
+    $files = $sources | ForEach-Object { Get-ChildItem $_ -File -Filter "*$($rule.Ext)" -ErrorAction SilentlyContinue } |
         ForEach-Object {
             $stem = $_.BaseName -replace '\s*\(\d+\)$', ''      # "step2f_tyres (2)" -> "step2f_tyres"
             $_ | Add-Member -NotePropertyName Stem -NotePropertyValue $stem -PassThru -Force
@@ -30,6 +32,7 @@ foreach ($rule in $rules) {
         $destDir = Join-Path $project $rule.Dest
         New-Item -ItemType Directory -Force $destDir | Out-Null
         $target = Join-Path $destDir ($group.Name + $rule.Ext)
+        if ($newest.FullName -eq (Join-Path (Resolve-Path $destDir) ($group.Name + $rule.Ext))) { continue }   # already in place
         if (-not (Test-Path $target) -or $newest.LastWriteTime -gt (Get-Item $target).LastWriteTime) {
             Copy-Item $newest.FullName $target -Force
             (Get-Item $target).LastWriteTime = $newest.LastWriteTime

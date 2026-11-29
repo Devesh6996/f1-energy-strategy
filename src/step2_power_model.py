@@ -33,6 +33,8 @@ Outputs (in outputs/):
 import argparse
 
 import matplotlib.pyplot as plt
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -86,13 +88,29 @@ REASON_COLOURS = {
 # (and straight-line aero mode was not allowed at all).
 DEPLOYMENT_MAPS = {"standard": "1800 - 5v below 340 km/h, 0 above 345 km/h",
                    "rev1": "350 kW up to 200 km/h, linear to 0 at 300 km/h"}
-EVENT_MAPS = {"monaco": "rev1"}
+EVENT_MAPS = {"monaco": "rev1", "singapore": "rev1"}     # fallback if the reference table is missing
 _ACTIVE_MAP = "standard"
+LIMITS_FILE = Path(__file__).resolve().parents[1] / "reference" / "fia_energy_limits_2026.csv"
+
+
+def event_limits(event_name):
+    """Per-event FIA limits from reference/fia_energy_limits_2026.csv: MGU-K map and max recharge per lap
+    (MJ) in qualifying / race. Missing values are None (callers then use the regulation defaults)."""
+    name = str(event_name).lower()
+    if LIMITS_FILE.exists():
+        import pandas as pd
+        ref = pd.read_csv(LIMITS_FILE)
+        for _, row in ref.iterrows():
+            if row["event_key"] in name:
+                get = lambda c: None if pd.isna(row[c]) else row[c]
+                return {"map": get("mguk_map") or "standard", "quali_mj": get("quali_recharge_mj"),
+                        "race_mj": get("race_recharge_mj")}
+    return {"map": next((m for key, m in EVENT_MAPS.items() if key in name), "standard"),
+            "quali_mj": None, "race_mj": None}
 
 
 def map_for_event(event_name):
-    name = str(event_name).lower()
-    return next((m for key, m in EVENT_MAPS.items() if key in name), "standard")
+    return event_limits(event_name)["map"]
 
 
 def set_deployment_map(name):

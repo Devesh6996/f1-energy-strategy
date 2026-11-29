@@ -261,6 +261,8 @@ class Track:
 # ============================================================================= simulator
 def cap_kw(v_kmh):
     """2026 MGU-K deployment cap (plain-Python version of s2.deployment_cap_kw: much faster per call)."""
+    if s2._ACTIVE_MAP == "rev1":                     # Monaco / Singapore map: 350 kW to 200 km/h, 0 at 300
+        return max(0.0, min(float(s2.MGU_K_MAX_KW), s2.MGU_K_MAX_KW - 3.5 * (v_kmh - 200)))
     if v_kmh >= 345:
         return 0.0
     c = 6900 - 20 * v_kmh if v_kmh >= 340 else 1800 - 5 * v_kmh
@@ -853,6 +855,14 @@ def main():
 
     OPT_DIR.mkdir(parents=True, exist_ok=True)
     session = load_session(args.year, args.event, args.session)
+    # event-specific FIA limits (reference/fia_energy_limits_2026.csv): MGU-K map + max recharge per lap
+    lim = s2.event_limits(session.event["EventName"])
+    s2.set_deployment_map(lim["map"])
+    for mode, key in (("quali", "quali_mj"), ("race", "race_mj")):
+        if lim[key] is not None:
+            HARVEST_CAP_MJ[mode] = float(lim[key])
+    print(f"FIA limits for {session.event['EventName']}: MGU-K map '{lim['map']}', max recharge per lap "
+          f"{HARVEST_CAP_MJ['quali']:.1f} MJ qualifying / {HARVEST_CAP_MJ['race']:.1f} MJ race")
     lap, tel, note = clean_air_lap(session, args.driver, args.allow_tow)
     lap_no = lap.get("LapNumber") if hasattr(lap, "get") else None
     lap_no = int(lap_no) if lap_no is not None and pd.notna(lap_no) else "?"
