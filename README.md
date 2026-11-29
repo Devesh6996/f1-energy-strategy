@@ -512,3 +512,7 @@ Step 2g findings (22 FIA documents, rounds 1-21 testable; teammates at the same 
   partly be selection: teams replace a battery when the old one has a problem.
 - Element usage: Aston Martin (Honda) used the most batteries and control electronics (Stroll 9 ES vs an
   allowance of 3); Red Bull/RB-Ford teams the most combustion engines.
+- Data cleaning: element counts can only rise during a season. Counts that drop between two documents
+  (misread rows or corrected documents) are listed and replaced by the running maximum, so a drop-and-
+  recover no longer creates a fake "new" element. Car numbers that only raced part of the season
+  (replacement / reserve drivers) are excluded from the consistency check.

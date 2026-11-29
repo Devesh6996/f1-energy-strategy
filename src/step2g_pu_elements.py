@@ -198,6 +198,20 @@ def build_usage(year, events, cache_dir):
         u[col] = u[col].fillna(u["number"].map(latest[col]))
     u = u.sort_values(["number", "round"])
     cols = [c for c in ELEMENTS if c in u]
+    # Counts can only go up during a season. A count that drops (a misread row or a corrected document)
+    # would create a fake "new" element when it goes back up - list them, then use the running maximum.
+    drops = []
+    for c in cols:
+        prev = u.groupby("number")[c].shift(1)
+        prev_round = u.groupby("number")["round"].shift(1)
+        m = u[c] < prev
+        for _, r in u[m].iterrows():
+            drops.append(f"car {r['number']} {c}: {int(prev[_])} at round {int(prev_round[_])} -> {int(r[c])} at round {r['round']}")
+        u[f"{c}_raw"] = u[c]
+        u[c] = u.groupby("number")[c].cummax()
+    if drops:
+        print(f"Counts that went DOWN between documents ({len(drops)}), treated as reading errors:")
+        print("  " + "\n  ".join(drops))
     for c in cols:
         # The 'up to now' document is published before running starts, so it does NOT yet count elements
         # fitted for that event (checked: Las Vegas 2026, Piastri '4' up to now + new ICE that weekend).
@@ -268,13 +282,18 @@ def analyse(u):
     newcols = [f"new_{c}" for c in cols]
     # consistency: per car number, the new elements summed over the season must equal the final count
     # (a count that goes DOWN between documents means a misread row or a corrected document)
-    fin = u.sort_values("round").groupby("number")[cols].last()
-    tot = u.groupby("number")[newcols].sum().rename(columns=lambda c: c.replace("new_", ""))
+    # consistency: for a car number present all season, new elements summed over the season must equal the
+    # final count. Numbers that join or leave mid-season (replacement / reserve drivers) can't add up.
+    full = u.groupby("number")["round"].agg(["min", "max", "size"])
+    full = full[(full["min"] == u["round"].min()) & (full["max"] == u["round"].max())
+                & (full["size"] == u["round"].nunique())].index
+    fin = u.sort_values("round").groupby("number")[cols].last().loc[full]
+    tot = u.groupby("number")[newcols].sum().rename(columns=lambda c: c.replace("new_", "")).loc[full]
     bad = (tot - fin).abs().sum(axis=1)
-    drops = sum(int((u.groupby("number")[c].diff() < 0).sum()) for c in cols)
-    print(f"\nConsistency: {drops} element counts went DOWN between documents; "
-          f"{int((bad > 0).sum())} car numbers where season total of new elements != final count"
-          + (" - check: " + ", ".join(str(n) for n in bad[bad > 0].index) if (bad > 0).any() else " - OK"))
+    part = sorted(set(u["number"]) - set(full))
+    print(f"\nConsistency (cars present at every event): {int((bad > 0).sum())} of {len(full)} don't add up"
+          + (" - check: " + ", ".join(str(n) for n in bad[bad > 0].index) if (bad > 0).any() else " - OK")
+          + (f". Part-season car numbers (not checked): {', '.join(str(n) for n in part)}" if part else ""))
     per_team = u.groupby("team_ff1")[newcols].sum().astype(int)
     print("(per team = both cars, attributed to the team the car number raced for at each event)")
     print("\nNew elements introduced per team over the season (both cars):")
