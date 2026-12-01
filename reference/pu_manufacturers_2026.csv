@@ -1,0 +1,12 @@
+team,manufacturer,ice_gap_pct,aduo_band,source
+Red Bull Racing,Red Bull Ford,0,benchmark,FIA ADUO 2026 (all three periods): Red Bull Ford the leading ICE
+Racing Bulls,Red Bull Ford,0,benchmark,FIA ADUO 2026
+Mercedes,Mercedes,3,2-4%,FIA ADUO 2026: Mercedes in the 2-4% band (one upgrade 2026 + one 2027); midpoint used
+McLaren,Mercedes,3,2-4%,FIA ADUO 2026
+Williams,Mercedes,3,2-4%,FIA ADUO 2026
+Alpine,Mercedes,3,2-4%,FIA ADUO 2026
+Ferrari,Ferrari,5,4-6%,FIA ADUO 2026: Ferrari / Audi / Honda more than 4% back (two upgrades 2026 + two 2027); midpoint of 4-6% used
+Haas F1 Team,Ferrari,5,4-6%,FIA ADUO 2026
+Cadillac,Ferrari,5,4-6%,FIA ADUO 2026
+Aston Martin,Honda,5,4-6%,FIA ADUO 2026
+Audi,Audi,5,4-6%,FIA ADUO 2026

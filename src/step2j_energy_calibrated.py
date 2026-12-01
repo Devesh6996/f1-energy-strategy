@@ -57,6 +57,7 @@ import step2_power_model as s2
 from step1_energy_fingerprint import CACHE_DIR, OUT_DIR, label_energy_modes
 
 ENERGY_DIR = OUT_DIR / "energy"
+PU_FILE = Path(__file__).resolve().parents[1] / "reference" / "pu_manufacturers_2026.csv"
 SEASON_DIR = OUT_DIR / "season"
 
 # same assumptions as Step 2c
@@ -73,6 +74,7 @@ MGUK_HARVEST_KW = 350         # MGU-K maximum harvest power
 SPEED_BANDS = [0, 200, 280, 400]
 BAND_NAMES = ["<200", "200-280", ">280"]
 RACE_LAPS_PER_DRIVER = 8
+BAD_BRAKE_RATIO = 1.75        # race braking time per lap this many times quali's = broken race telemetry
 
 KNOBS = {   # name: (grid, plausible range, what it is)
     "mass": (np.round(np.arange(0.80, 3.001, 0.01), 3), (1.00, 1.30), "effective mass factor"),
@@ -150,29 +152,54 @@ def lap_limits(p):
             "max_brake_harvest_mj": MGUK_HARVEST_KW * dt[p["brake"]].sum() / 1000}
 
 
-def knob_args(knob, value):
+def knob_args(knob, value, ice_factor=1.0):
+    """Model settings for a knob value. ice_factor = this car's engine relative to the benchmark engine
+    (FIA ADUO bands, see pu_table); the ice knob sets the BENCHMARK engine's power."""
+    ice = value if knob == "ice" else float(s2.ICE_NOMINAL_KW)
     return {"mu": value if knob == "mass" else 1.0,
-            "ice_kw": value if knob == "ice" else None,
+            "ice_kw": ice * ice_factor,
             "scale": value if knob == "scale" else 1.0}
 
 
+def fit_args(kw):
+    return {"mu": kw["mu"], "ice_kw": kw["ice_kw"]}
+
+
+# ----------------------------------------------------------------------------- engine power per manufacturer
+def pu_table(same_ice=False):
+    """team -> (manufacturer, engine power relative to the benchmark). From the FIA's ADUO assessment
+    (combustion engine only; bands, the exact index is not published) - reference/pu_manufacturers_2026.csv."""
+    if same_ice or not PU_FILE.exists():
+        return {}
+    ref = pd.read_csv(PU_FILE)
+    return {r["team"]: (r["manufacturer"], 1 - r["ice_gap_pct"] / 100) for _, r in ref.iterrows()}
+
+
+def pu_of(team, table):
+    return table.get(team, ("unknown", 1.0))
+
+
 def calibrate(best, target):
-    """best: {driver: (prepared best lap, top samples, mass)}. For each knob, the value at which the
-    field's median deployment equals target. Returns {knob: (value, reached?)} and the drag per driver."""
+    """best: {driver: (prepared best lap, top samples, mass, engine factor)}. For each knob, the value at
+    which the field's median deployment equals target. Returns {knob: (value, reached?)} and drag per driver."""
     res, drags = {}, {}
     for knob, (grid, _, _) in KNOBS.items():
         if knob == "scale":
-            base = [flows(p, fit_k(top, m), m)["deploy_mj"] for p, top, m in best.values()]
+            base = []
+            for p, top, m, f in best.values():
+                kw = knob_args("mass", 1.0, f)
+                base.append(flows(p, fit_k(top, m, **fit_args(kw)), m, **kw)["deploy_mj"])
             med = float(np.nanmedian(base))
             val = target / med if med > 0 else np.nan
             res[knob] = (val, np.isfinite(val))
-            drags[knob] = {d: fit_k(top, m) for d, (p, top, m) in best.items()}
+            drags[knob] = {d: fit_k(top, m, **fit_args(knob_args(knob, val, f))) for d, (p, top, m, f) in best.items()}
             continue
         curve = []
         for g in grid:
-            kw = knob_args(knob, g)
-            e = [flows(p, fit_k(top, m, kw["mu"], kw["ice_kw"]), m, **kw)["deploy_mj"]
-                 for p, top, m in best.values()]
+            e = []
+            for p, top, m, f in best.values():
+                kw = knob_args(knob, g, f)
+                e.append(flows(p, fit_k(top, m, **fit_args(kw)), m, **kw)["deploy_mj"])
             curve.append(np.nanmedian(e))
         curve = np.asarray(curve, float)
         ok = np.isfinite(curve)
@@ -183,22 +210,22 @@ def calibrate(best, target):
         else:
             order = np.argsort(c)
             res[knob] = (float(np.interp(target, c[order], g[order])), True)
-        kw = knob_args(knob, res[knob][0])
-        drags[knob] = {d: fit_k(top, m, kw["mu"], kw["ice_kw"]) for d, (p, top, m) in best.items()}
+        drags[knob] = {d: fit_k(top, m, **fit_args(knob_args(knob, res[knob][0], f)))
+                       for d, (p, top, m, f) in best.items()}
     return res, drags
 
 
-def lap_row(p, k_by_knob, cal, mass):
+def lap_row(p, k_by_knob, cal, mass, ice_factor=1.0):
     row = lap_limits(p)
     for knob in KNOBS:
         kk = k_by_knob.get(knob, np.nan)
         if not np.isfinite(kk):
             continue
-        f = flows(p, kk, mass, **knob_args(knob, cal[knob][0]))
-        row.update({f"{n}_{knob}": round(v, 3) for n, v in f.items()})
+        fl = flows(p, kk, mass, **knob_args(knob, cal[knob][0], ice_factor))
+        row.update({f"{n}_{knob}": round(v, 3) for n, v in fl.items()})
     base_k = k_by_knob.get("base", np.nan)
     if np.isfinite(base_k):
-        row["deploy_mj_uncalibrated"] = round(flows(p, base_k, mass)["deploy_mj"], 3)
+        row["deploy_mj_uncalibrated"] = round(flows(p, base_k, mass, **knob_args("mass", 1.0, ice_factor))["deploy_mj"], 3)
     return row
 
 
@@ -229,7 +256,7 @@ def load(year, rnd, kind):
     return s
 
 
-def process_event(year, rnd, battery_mj, race_laps, refresh):
+def process_event(year, rnd, battery_mj, race_laps, refresh, pus):
     f_q, f_r, f_c = (ENERGY_DIR / f"{rnd:02d}_{t}.csv" for t in ("energy_Q", "energy_R", "calibration"))
     if not refresh and f_q.exists() and f_r.exists() and f_c.exists():
         print(f"Round {rnd:2d}: already done (use --refresh to redo)")
@@ -258,21 +285,23 @@ def process_event(year, rnd, battery_mj, race_laps, refresh):
         if top is None:
             continue
         lap, df = min(dfs, key=lambda x: x[0]["LapTime"])
-        best[driver] = (prepare(df), top, mass_q)
-        team_of[driver] = (lap.get("Team", ""), lap["LapTime"].total_seconds())
+        team = lap.get("Team", "")
+        best[driver] = (prepare(df), top, mass_q, pu_of(team, pus)[1])
+        team_of[driver] = (team, lap["LapTime"].total_seconds())
     if len(best) < 5:
         print(f"Round {rnd:2d} {name}: too few drivers with usable laps - skipped")
         return
-    ceiling = float(np.median([lap_limits(p)["max_deploy_rules_mj"] for p, _, _ in best.values()]))
+    ceiling = float(np.median([lap_limits(b[0])["max_deploy_rules_mj"] for b in best.values()]))
     target = min(lim["quali_mj"] + battery_mj, ceiling)
     cal, drags = calibrate(best, target)
 
     q_rows = []
-    for d, (p, top, m) in best.items():
+    for d, (p, top, m, f) in best.items():
         ks = {kn: drags[kn][d] for kn in KNOBS}
-        ks["base"] = fit_k(top, m)
+        ks["base"] = fit_k(top, m, **fit_args(knob_args("mass", 1.0, f)))
         q_rows.append({"round": rnd, "event": name, "driver": d, "team": team_of[d][0],
-                       "lap_time_s": team_of[d][1], **lap_row(p, ks, cal, m)})
+                       "pu": pu_of(team_of[d][0], pus)[0], "ice_factor": f,
+                       "lap_time_s": team_of[d][1], **lap_row(p, ks, cal, m, f)})
     pd.DataFrame(q_rows).to_csv(f_q, index=False)
 
     r_rows = []
@@ -284,7 +313,7 @@ def process_event(year, rnd, battery_mj, race_laps, refresh):
         for driver, g in laps.groupby("Driver"):
             g = g.sort_values("LapNumber")
             pick = g.iloc[np.unique(np.linspace(0, len(g) - 1, min(race_laps, len(g))).round().astype(int))]
-            _, top, _ = best[driver]
+            _, top, _, f = best[driver]
             for _, lap in pick.iterrows():
                 fuel = FUEL_START_KG - (FUEL_START_KG - FUEL_END_KG) * (lap["LapNumber"] - 1) / max(total - 1, 1)
                 m = BASE_MASS_KG + fuel
@@ -294,12 +323,12 @@ def process_event(year, rnd, battery_mj, race_laps, refresh):
                 except Exception:
                     continue
                 # drag from qualifying (parc ferme), refitted for the race mass with the same knob value
-                ks = {kn: fit_k(top, m, **{a: b for a, b in knob_args(kn, cal[kn][0]).items() if a != "scale"})
-                      for kn in KNOBS}
-                ks["base"] = fit_k(top, m)
+                ks = {kn: fit_k(top, m, **fit_args(knob_args(kn, cal[kn][0], f))) for kn in KNOBS}
+                ks["base"] = fit_k(top, m, **fit_args(knob_args("mass", 1.0, f)))
                 r_rows.append({"round": rnd, "event": name, "driver": driver, "team": lap.get("Team", ""),
+                               "pu": pu_of(lap.get("Team", ""), pus)[0], "ice_factor": f,
                                "lap_number": int(lap["LapNumber"]), "lap_time_s": lap["LapTime"].total_seconds(),
-                               "fuel_kg": round(fuel, 1), **lap_row(p, ks, cal, m)})
+                               "fuel_kg": round(fuel, 1), **lap_row(p, ks, cal, m, f)})
     except Exception as err:
         print(f"Round {rnd:2d} {name}: race not processed ({err})")
     pd.DataFrame(r_rows).to_csv(f_r, index=False)
@@ -328,6 +357,17 @@ def tline(x, y):
     return {"slope": b, "intercept": a, "se": se, "t_vs_1": (b - 1) / se, "n": len(x)}
 
 
+def bad_race_telemetry(q, r):
+    """Rounds whose race car data is implausible: median braking time per lap far above qualifying's
+    (Hungary 2026: 41 s vs 18.5 s, and almost no power above engine level - a channel fault)."""
+    if r.empty:
+        return {}
+    bq = q.groupby("round")["brake_time_s"].median()
+    br = r.groupby("round")["brake_time_s"].median()
+    ratio = (br / bq.reindex(br.index)).dropna()
+    return {int(k): f"{br[k]:.0f} s vs {bq[k]:.0f} s" for k, v in ratio.items() if v > BAD_BRAKE_RATIO}
+
+
 def analyse(knob):
     files = sorted(ENERGY_DIR.glob("[0-9][0-9]_calibration.csv"))
     if not files:
@@ -339,6 +379,11 @@ def analyse(knob):
     ref = pd.read_csv(s2.LIMITS_FILE)
     forecast = {e for e in cal["event"] if any(k in e.lower() for k in
                 ref.loc[ref["source"].str.contains("forecast", case=False, na=False), "event_key"])}
+    bad = bad_race_telemetry(q, r)
+    if bad:
+        print(f"Race telemetry looks broken (braking time per lap > {BAD_BRAKE_RATIO}x qualifying) - races left out "
+              f"of B: {', '.join(f'round {k} ({v})' for k, v in bad.items())}")
+        r = r[~r["round"].isin(bad)]
     rho = pd.read_csv(SEASON_DIR / "conditions_by_round.csv")[["round", "rho"]] \
         if (SEASON_DIR / "conditions_by_round.csv").exists() else None
     pd.set_option("display.width", 220)
@@ -445,6 +490,16 @@ def analyse(knob):
     if fit:
         print(f"Within a team, a track where it paid 10 points more of the limit the costly way: gap "
               f"{fit['slope'] * 10:+.3f}% of a lap (t {fit['slope'] / fit['se']:.1f}, {fit['n']} team-rounds).")
+    if "pu" in qq:
+        pu = qq.groupby(["round", "pu"])["paid_dev"].mean().groupby("pu").agg(["mean", "std", "count"])
+        pu["t"] = pu["mean"] / (pu["std"] / np.sqrt(pu["count"]))
+        print("\nSame, by engine manufacturer (FIA ADUO combustion-engine gap in brackets):")
+        gaps = qq.groupby("pu")["ice_factor"].first()
+        pu.index = [f"{m} ({(1 - gaps[m]) * 100:.0f}%)" for m in pu.index]
+        print((pu.assign(mean_pct=pu["mean"] * 100, std_pct=pu["std"] * 100)
+               [["mean_pct", "std_pct", "count", "t"]]).sort_values("mean_pct").round(2).to_string())
+        print("If a weaker engine were being mistaken for harvesting, this pattern would follow the engine gap")
+        print("with --same-ice and shrink without it.")
     team.to_csv(ENERGY_DIR / "team_harvest_cost.csv")
     cal.to_csv(ENERGY_DIR / "calibration_by_round.csv", index=False)
     print(f"\nSaved: {ENERGY_DIR / 'calibration_by_round.csv'}, team_harvest_cost.csv")
@@ -514,7 +569,7 @@ def self_test():
         k_of[f"D{d}"] = k
         laps = [synthetic_lap(k, 778, mu_true, ice, rng) for _ in range(3)]
         dfs = [label_energy_modes(t) for t, _ in laps]
-        best[f"D{d}"] = (prepare(dfs[0]), top_samples(dfs), 778.0)
+        best[f"D{d}"] = (prepare(dfs[0]), top_samples(dfs), 778.0, 1.0)
         truth_q.append(laps[0][1])
     target = float(np.median(truth_q))
     cal, drags = calibrate(best, target)
@@ -522,23 +577,39 @@ def self_test():
     for kn, (val, ok) in cal.items():
         print(f"  {kn:5s}: needed value {val:.3f} (reached: {ok})")
     print(f"  -> mass knob should be ~{mu_true}; uncalibrated estimate "
-          f"{np.median([flows(p, fit_k(top, m), m)['deploy_mj'] for p, top, m in best.values()]):.2f} MJ")
+          f"{np.median([flows(p, fit_k(top, m), m)['deploy_mj'] for p, top, m, _ in best.values()]):.2f} MJ")
     errs = {kn: [] for kn in KNOBS}
     truth_r, base_r = [], []
-    for d, (p_q, top, _) in best.items():
+    for d, (p_q, top, _, _) in best.items():
         m = 778 + 30.0
         tel, used = synthetic_lap(k_of[d], m, mu_true, ice, rng, clip_from=0.35, superclip_kw=250.0)
         p = prepare(label_energy_modes(tel))
         truth_r.append(used)
         for kn in KNOBS:
             kw = knob_args(kn, cal[kn][0])
-            kk = fit_k(top, m, kw["mu"], kw["ice_kw"])
+            kk = fit_k(top, m, **fit_args(kw))
             errs[kn].append(flows(p, kk, m, **kw)["deploy_mj"] - used)
         base_r.append(flows(p, fit_k(top, m), m)["deploy_mj"] - used)
     print(f"Race (not used in fitting): true deployment {np.median(truth_r):.2f} MJ per lap")
     print(f"  uncalibrated error {np.median(base_r):+.2f} MJ")
     for kn in KNOBS:
         print(f"  {kn:5s} error {np.median(errs[kn]):+.2f} MJ")
+
+    # A car with a 5% weaker engine: does the 'same engine for everyone' model mistake it for harvesting?
+    rows = []
+    for weak in (False, True):
+        ice_true = ice * (0.95 if weak else 1.0)
+        for _ in range(6):
+            dfs = [label_energy_modes(synthetic_lap(0.42, 778, mu_true, ice_true, rng)[0]) for _ in range(2)]
+            p, top = prepare(dfs[0]), top_samples(dfs)
+            for told in (1.0, 0.95):
+                kw = knob_args("mass", cal["mass"][0], told)
+                fl = flows(p, fit_k(top, 778, **fit_args(kw)), 778, **kw)
+                rows.append({"engine": "5% weaker" if weak else "benchmark", "model_assumes": f"{told:.0%}",
+                             "superclip_mj": fl["harvest_superclip_mj"], "deploy_mj": fl["deploy_mj"]})
+    t = pd.DataFrame(rows).groupby(["engine", "model_assumes"]).median().round(2)
+    print("Weaker-engine check (true super-clip harvest is the same for both cars):")
+    print(t.to_string())
     return cal
 
 
@@ -553,6 +624,8 @@ def main():
     ap.add_argument("--race-laps", type=int, default=RACE_LAPS_PER_DRIVER, help="race laps per driver to check")
     ap.add_argument("--knob", choices=list(KNOBS), default="mass", help="correction used for the budgets (C-E)")
     ap.add_argument("--refresh", action="store_true")
+    ap.add_argument("--same-ice", action="store_true",
+                    help="give every car the same 400 kW engine (ignore the FIA ADUO bands) - the old behaviour")
     ap.add_argument("--analyse-only", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
@@ -562,12 +635,15 @@ def main():
     ENERGY_DIR.mkdir(parents=True, exist_ok=True)
     if not args.analyse_only:
         setup_cache(args.cache_dir)
+        pus = pu_table(args.same_ice)
+        print("Engine power per manufacturer: " + (", ".join(sorted({f"{m} {f * s2.ICE_NOMINAL_KW:.0f} kW"
+              for m, f in pus.values()})) if pus else f"all cars {s2.ICE_NOMINAL_KW} kW"))
         wet = wet_quali_rounds()
         for rnd in (args.rounds or completed_rounds()):
             if rnd in wet:
                 print(f"Round {rnd:2d}: wet qualifying - skipped (the energy plan isn't a dry lap's)")
                 continue
-            process_event(args.year, rnd, args.battery_mj, args.race_laps, args.refresh)
+            process_event(args.year, rnd, args.battery_mj, args.race_laps, args.refresh, pus)
     analyse(args.knob)
 
 

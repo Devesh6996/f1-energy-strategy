@@ -618,6 +618,38 @@ uncalibrated estimate 7.6 MJ vs true 10.0; fitted on quali the `mass` knob needs
 knob 256 kW (implausible - rejected by check A); race error after calibration -0.13 MJ (uncalibrated -2.6).
 A bug was caught this way: the rolling-resistance term was multiplied by speed twice.
 
+Step 2j findings (20 dry events; Dutch limit is a forecast, Sao Paulo quali was wet):
+- No plausible physical correction closes the gap. The mass factor needed is 1.85 median (1.25-2.73, plausible
+  at only 2/20 tracks); engine power hits the grid floor (100 kW) at 14/20. Both rejected. The mass knob also
+  inflates harvest to impossible values (Qatar: 10 MJ of full-throttle harvest vs a 6.5 MJ limit).
+- Out of sample, the race test fails for the physical knobs: quali-to-race change in energy vs change in limit,
+  slope 0.43 for mass (t vs 1 = -3.4), 0.20 for ice; `scale` 0.70 (t -1.3, not rejected but weak), race energy
+  +0.7 MJ above the race limit. A first run looked like a pass (slope 1.10) - that came only from Hungary.
+- Hungary's race telemetry is broken: 41 s of braking per lap vs 19 s in qualifying, almost no power above
+  engine level. Step 2j now leaves out races whose braking time is > 1.75x qualifying. Step 2c's race energy
+  metrics for round 11 are affected the same way (lap-time analyses are not).
+- WHERE the energy is missing: the share the speed trace sees (1 / scale) runs from 89% (Silverstone) and 87%
+  (Monza) to 19% (Barcelona). It follows how much of the lap is flat out (Spearman -0.71, p 0.002, 16 tracks
+  not capped by the rules ceiling); braking share doesn't explain it (0.17). The model only counts deployment at
+  >= 98% throttle, so energy deployed at part throttle through corners and exits is invisible - the next fix.
+- Braking ceiling (`scale`): implied braking harvest fits under 350 kW x braking time at 14/20 tracks; fails at
+  Monaco, Monza, Silverstone, Mexico, Australia, Hungary - those cars must harvest more off the brakes than seen.
+- Cost of collecting energy (`scale`, harvest itself uncalibrated): Ferrari +7.7 points of the limit collected
+  the costly way vs the median car at the same track (t 3.8), Aston Martin +4.7 (t 2.8), Mercedes +4.0 (t 2.9),
+  Audi +4.5 (t 2.3); Williams -5.2 (t -3.2), McLaren -2.6 (t -3.3). Mercedes-powered teams are on both sides, so
+  it isn't the engine. Within a team it doesn't predict lap time (t -1.1). A candidate finding only: it rests on
+  super-clip detection, which depends on each driver's fitted drag.
+- Engine power per manufacturer (added after the first run): every car was modelled with the same 400 kW
+  engine, so a weaker engine could look like harvesting. `reference/pu_manufacturers_2026.csv` now gives each
+  manufacturer its gap to the best combustion engine from the FIA's ADUO assessment (Red Bull Ford benchmark;
+  Mercedes 2-4% -> 3%; Ferrari, Honda, Audi more than 4% -> 5%; the exact index isn't published). ADUO rates
+  the combustion engine ONLY - not the electrical side or the car - which is why the benchmark engine isn't the
+  fastest car (Mercedes). `--same-ice` reproduces the old behaviour. Synthetic check: a 5% weaker engine
+  modelled as the benchmark shows only ~0.07 MJ of false super-clip harvest (the drag fit absorbs most of the
+  gap) - about 1 point of the limit, small next to the 5-8 point team differences.
+- Bottom line: public data can be normalised to the FIA budget, but no single physical correction makes the
+  energy model right; the totals stay a normalisation, the track-by-track visibility pattern is the result.
+
 Limits: harvest at part throttle in corners isn't counted; lift-and-coast harvest uses straight-line drag
 (corner-mode drag is higher, so coasting harvest is overstated); teams may not use the full race limit
 every lap; the battery use in quali (default 4 MJ) is an assumption (`--battery-mj`).
