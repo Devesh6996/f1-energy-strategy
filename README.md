@@ -546,3 +546,32 @@ Finding - what our energy estimate really measures (honest limitation):
   between very different tracks are not.
 - Super-clipping and clipping vs the limit across tracks: no clear pattern (t -1.0, -1.8) - the limit is
   set by the FIA because of each track's layout, so the two are hard to separate.
+
+
+## Step 2i - Do upgrades make cars faster? (FIA Car Presentation Submissions, all 11 teams)
+At every event each team declares its changed parts and the reason ("Performance - Local Load",
+"Circuit specific - Balance Range", ...). `src/step2i_upgrades.py` downloads the 21 documents to
+`data/fia_upgrades/`, splits them into team sections, counts the numbered components and splits them into
+performance vs circuit-specific by the reasons given.
+
+    python src\step2i_upgrades.py              # download + parse + test
+    python src\step2i_upgrades.py --show 7     # what was read for round 7
+
+- Parsing check: Red Bull's count for rounds 1-11 is 36 parts with none in China - the same as press
+  reports - and its biggest events are Miami (7), Austria (7) and Baku (5), the packages tested earlier.
+- Season totals (parts): Red Bull 55, McLaren 50, Ferrari 43, Cadillac 42 ... Williams 22.
+- Test: pace = team + round (+ team trend) + b x parts introduced so far; SEs clustered by team.
+
+| Outcome | per performance part | with team trends | per circuit-specific part (control) | with trends |
+|---|---|---|---|---|
+| Quali pace | -0.026% (t -1.9) | -0.048% (t -1.8) | +0.032% (t 1.9) | -0.028% (t -0.8) |
+| Race pace | -0.020% (t -2.0) | -0.047% (t -2.2) | +0.051% (t 1.9) | -0.010% (t -0.3) |
+
+- Reading: each performance part is worth roughly 0.02-0.05% of lap time for good (~0.02-0.04 s on a
+  90 s lap), right at the edge of significance; a 7-part package ~0.15-0.3%. Red Bull's Miami package
+  (-0.49% quali, -0.88% race) did far better than an average package.
+- Control: circuit-specific parts leave no lasting gain once team trends are included, as they should.
+- At the event itself circuit-specific parts go with SLOWER pace (+0.07% per part, t 2.5): many are
+  cooling parts for hot races (more cooling = more drag) or balance changes - not speed upgrades.
+- Limits: a new floor and a new mirror count the same (parts, not their size); reasons are read from
+  free-text forms (~5% unclear, counted as performance); only 11 teams, so SEs are rough.
