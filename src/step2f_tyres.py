@@ -17,8 +17,14 @@ Method (race laps from Step 2c, cleaned with Step 2e: no rain, no restart laps, 
      (Suzuka, Silverstone) and soft ones to gentle tracks (Monaco) - comparing raw averages would mix
      the compound with the track.
 
+Stint-capped races: at some races Pirelli sets a maximum number of laps per tyre set (Qatar 2026: 27 laps,
+counted over the whole weekend, SC/VSC laps included - a forced two-stop). There the stint length is set
+by the rule, not by wear, so drivers can push instead of managing the tyres. Those races are listed in
+STINT_CAP_LAPS, flagged in the output, and the compound comparison is repeated without them.
+
 Run (after Step 2c + 2e, and Step 2d once so the fuel fits exist):
     python src/step2f_tyres.py
+    python src/step2f_tyres.py --exclude-capped     # leave the stint-capped races out completely
 """
 
 import argparse
@@ -42,6 +48,8 @@ MIN_STINT_LAPS = 8
 MIN_STINT_SPAN = 6           # tyre age must change by at least this many laps within the stint
 FUEL_DEFAULT_S_PER_KG = 0.035
 ENERGY = ["clipping_%", "lift_coast_%", "electric_mj_mid"]
+# round -> Pirelli's maximum laps per tyre set at that race (cumulative over the weekend, SC/VSC included)
+STINT_CAP_LAPS = {22: 27}    # Qatar 2026 (27 laps, up from 25 in 2025)
 
 
 def compound_table():
@@ -105,6 +113,7 @@ def stint_slopes(laps, max_age=None, min_laps=MIN_STINT_LAPS, min_span=MIN_STINT
         x = g["tyre_life"].to_numpy(float)
         row = {"round": rnd, "event": g["event"].iloc[0], "driver": drv, "team": g["team"].iloc[0], "stint": st,
                "name": g["compound"].iloc[0], "C": g["C"].iloc[0], "laps": len(g),
+               "stint_capped": int(rnd) in STINT_CAP_LAPS,
                "track_temp": g["track_temp"].mean() if "track_temp" in g else np.nan,
                "median_lap_s": g["median_lap_s"].iloc[0]}
         row["deg_pct_per_lap"] = np.polyfit(x, g["lap_pct"].to_numpy(float), 1)[0]
@@ -156,8 +165,21 @@ def main():
     ap.add_argument("--max-age", type=int, default=None,
                     help="only use tyre ages up to N laps, so every compound is compared over the same window")
     ap.add_argument("--min-laps", type=int, default=MIN_STINT_LAPS)
+    ap.add_argument("--exclude-capped", action="store_true",
+                    help="leave out races with a maximum-laps-per-set rule (see STINT_CAP_LAPS)")
     args = ap.parse_args()
     laps = load_laps()
+    capped = sorted(r for r in laps["round"].unique() if int(r) in STINT_CAP_LAPS)
+    if capped:
+        names = ", ".join(f"round {r} {laps.loc[laps['round'] == r, 'event'].iloc[0]} "
+                          f"(max {STINT_CAP_LAPS[int(r)]} laps per set)" for r in capped)
+        if args.exclude_capped:
+            laps = laps[~laps["round"].isin(capped)]
+            print(f"Left out stint-capped races: {names}")
+        else:
+            print(f"Stint-capped races included: {names} - repeated without them below")
+            tl = laps[laps["round"].isin(capped)]
+            print(f"  check: highest tyre age on a clean lap there = {tl['tyre_life'].max():.0f} laps")
     st = stint_slopes(laps, args.max_age, args.min_laps, min(MIN_STINT_SPAN, args.min_laps - 1))
     if args.max_age:
         print(f"Robustness run: tyre ages 1-{args.max_age} only, stints of {args.min_laps}+ laps")
@@ -191,6 +213,13 @@ def main():
         print(f"\nWithin the same race, extra degradation vs {we['vs'].iloc[0]} ({unit}):")
         print(we.round(4).to_string(index=False))
     print("Positive = degrades faster than the reference compound at the same race. |t| > 2 = clear.")
+    if st["stint_capped"].any():
+        free = st[~st["stint_capped"]]
+        we = within_event(free, "deg_s_per_lap")
+        print(f"\nWithout the stint-capped races ({free['round'].nunique()} races, {len(free)} stints), s per lap:")
+        print(we.round(4).to_string(index=False))
+        print("If a compound's result changes a lot here, it leans on races where the stint length was "
+              "fixed by a rule (less tyre management).")
     wr = within_event(st, "deg_s_per_lap", ref_c="HARD", by="name")
     print("\nSame question by the race's own labels - does that race's SOFT wear faster than its HARD? (s per lap):")
     print(wr.round(4).to_string(index=False))

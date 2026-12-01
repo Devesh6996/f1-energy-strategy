@@ -456,6 +456,12 @@ Step 2f findings (21 races, 580 clean-air stints):
   whether the set was new. Quali pace uses only new-tyre laps whenever the team has any at that round;
   the number of team best laps set on used tyres is printed. In the race, tyre age already includes the
   laps from earlier sessions, so a stint started on a used set is handled by the degradation model.
+- Maximum laps per set (stint-capped races): in Qatar 2026 Pirelli limited every set to 27 laps (25 in
+  2025), counted over the whole weekend including SC/VSC laps - a forced two-stop over 57 laps. There
+  the stint length is set by the rule, not by wear, so drivers can push instead of managing the tyres.
+  Such races are listed in `STINT_CAP_LAPS` in Step 2f, flagged (`stint_capped` column in
+  `stint_degradation.csv`), and the compound comparison is printed again without them.
+  `--exclude-capped` leaves them out of the whole step.
 
 Used-tyre check (Step 2d): only 4 of 220 team best quali laps were on a used set; 320 used-tyre quali laps
 dropped. Miami package quali pace -0.49% (t -6.3, no placebo as big). Red Bull's lift-and-coast after
@@ -575,3 +581,24 @@ performance vs circuit-specific by the reasons given.
   cooling parts for hot races (more cooling = more drag) or balance changes - not speed upgrades.
 - Limits: a new floor and a new mirror count the same (parts, not their size); reasons are read from
   free-text forms (~5% unclear, counted as performance); only 11 teams, so SEs are rough.
+
+
+## Update after round 22 (Qatar)
+- Qatar's FIA document: qualifying recharge limit 6.5 MJ (the May forecast said 8), race 8.0 MJ; standard
+  MGU-K map. Reference table updated.
+- Miami package with 22 rounds: quali -0.51% (t -6.7), race -0.89% (t -7.5), no placebo as big - stable.
+- Red Bull's race-pace advantage did NOT keep fading: after -0.49, -0.21, -0.47% in rounds 19-21 it was
+  -1.01% in Qatar (one race, so the "late-season fade" is not established).
+- Upgrades (Step 2i), 22 rounds: each performance part -0.025% quali (t -2.0), -0.022% race (t -2.4);
+  with team trends -0.049% (t -1.9) and -0.048% (t -2.5). Circuit-specific control with trends ~0.
+- Tyres (Step 2f): C1 now from 3 races, -0.040 s/lap vs C3 (t -2.2). The explanation "C3 wears fast when
+  it is the hard tyre at gentle tracks" is NOT supported: as the race's hard C3 wore 0.057 s/lap, as the
+  medium 0.102 s/lap (C2-C4 races are the tougher tracks). At the same race, the soft did not wear clearly
+  faster than the hard (+0.004 s/lap, t 0.7); the medium +0.012 (t 1.8).
+- Dirty air: Qatar +0.36 s/lap within 1 s; season median +0.34 s/lap.
+- Qatar tyre rule (max 27 laps per set) checked in the data: highest tyre age on any race lap = 27 (six
+  drivers ran a set to the limit); all 20 finishers stopped exactly twice (the two who stopped less,
+  ALO and LIN, retired). Qatar gave 29 of the 60 C1 stints and no usable C3 stints.
+- C1 result depends on Qatar: with it C1 -0.040 s/lap vs C3 (t -2.2, 3 races); without it -0.022
+  (t -1.8, 2 races). So "C1 wears less than C3" is NOT established - half its data comes from a race
+  where tyre management was capped. C2 (-0.035, t -3.8), C4 and C5 are unchanged without Qatar.
