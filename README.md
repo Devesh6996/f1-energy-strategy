@@ -583,6 +583,46 @@ performance vs circuit-specific by the reasons given.
   free-text forms (~5% unclear, counted as performance); only 11 teams, so SEs are rough.
 
 
+## Step 2j - Energy estimate calibrated to the FIA limits
+The speed-trace energy estimate doesn't follow the FIA limits (Step 2h). Every team gets the same recharge
+budget, so the total is not the interesting number anyway - WHERE the energy is spent and WHAT IT COSTS to
+collect it are. Step 2j makes the FIA limit an input: on a qualifying lap the battery starts full, so
+
+    energy deployed = allowed recharge (FIA, per track) + battery used (<= 4 MJ)
+
+(capped at the most the MGU-K could deploy on that speed trace under the rules). Per event ONE correction
+is fitted so the field's median best lap hits that number. Three candidate corrections:
+- `mass` - effective mass factor (rotating wheels/engine/MGU-K make the car harder to accelerate). Really
+  ~1.03-1.15; the 4 Hz smoothing adds ~0.1 (synthetic test: true 1.12 -> fitted 1.21), so 1.00-1.30 counts
+  as plausible.
+- `ice` - engine power (everything above it at full throttle counts as electric). Plausible 330-420 kW.
+- `scale` - multiply the energy until it fits. No physics; a baseline.
+
+The totals are now right by construction, so they can't prove anything. The checks:
+- A. Is the needed correction plausible and about the same at every track? (and lower engine power at
+  Mexico's altitude for the `ice` knob)
+- B. Out of sample: the race is never used in fitting. Race energy per lap should follow the RACE limit,
+  which differs from the quali limit (Monza 5 -> 7 MJ, Austria 6 -> 8, Monaco 9 -> 8.5).
+- C. Braking ceiling: the MGU-K harvests at most 350 kW, so braking harvest <= 350 kW x braking time.
+
+Outputs: quali/race energy budget per lap (deployed by speed band, harvest at full throttle, while
+coasting, implied braking harvest) and per-team "cost of collecting energy" - the share of the limit
+harvested the costly way (super clipping + lift-and-coast) vs the median car at the same track.
+
+    python src\step2j_energy_calibrated.py --self-test                 # synthetic check, ~5 s
+    python src\step2j_energy_calibrated.py --cache-dir C:\f1cache      # all rounds, 1-2 min each, resumable
+    python src\step2j_energy_calibrated.py --analyse-only --knob ice    # budgets with another correction
+
+Synthetic check (car with mass factor 1.12, 400 kW engine; race heavier and super-clipping earlier):
+uncalibrated estimate 7.6 MJ vs true 10.0; fitted on quali the `mass` knob needs 1.21 (plausible), the `ice`
+knob 256 kW (implausible - rejected by check A); race error after calibration -0.13 MJ (uncalibrated -2.6).
+A bug was caught this way: the rolling-resistance term was multiplied by speed twice.
+
+Limits: harvest at part throttle in corners isn't counted; lift-and-coast harvest uses straight-line drag
+(corner-mode drag is higher, so coasting harvest is overstated); teams may not use the full race limit
+every lap; the battery use in quali (default 4 MJ) is an assumption (`--battery-mj`).
+
+
 ## Update after round 22 (Qatar)
 - Qatar's FIA document: qualifying recharge limit 6.5 MJ (the May forecast said 8), race 8.0 MJ; standard
   MGU-K map. Reference table updated.
