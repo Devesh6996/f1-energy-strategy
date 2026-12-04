@@ -647,12 +647,55 @@ Step 2j findings (20 dry events; Dutch limit is a forecast, Sao Paulo quali was 
   fastest car (Mercedes). `--same-ice` reproduces the old behaviour. Synthetic check: a 5% weaker engine
   modelled as the benchmark shows only ~0.07 MJ of false super-clip harvest (the drag fit absorbs most of the
   gap) - about 1 point of the limit, small next to the 5-8 point team differences.
+- Result with engine power per manufacturer (scale knob): weaker-engine teams moved by about -1 point (Ferrari
+  +7.7 -> +6.8, Audi +4.5 -> +3.7, Aston Martin +4.7 -> +3.7), Red Bull teams by about +1 - the size the
+  synthetic check predicted. By manufacturer the pattern does NOT follow the engine gap (Red Bull Ford +1.2,
+  Ferrari +1.5, Mercedes -1.4). So the team differences are not a weaker engine mistaken for harvesting.
+- What they follow instead (found AFTER looking at the data - treat as a hypothesis): WORKS teams collect more of
+  the limit the costly way than CUSTOMER teams with the same engine. Works (Ferrari, Mercedes, Red Bull, Audi,
+  Aston Martin) minus customers: +6.0 points, t 4.6, higher in 17/20 rounds; almost all of it is super-clipping
+  (+0.46 MJ per quali lap), not lift-and-coast. Same engine: Mercedes vs McLaren/Williams/Alpine +7.1 (t 4.2),
+  Ferrari vs Haas/Cadillac +7.7 (t 2.9), Red Bull vs Racing Bulls +2.4 (t 1.1). Split-half agreement of the
+  team values is only moderate (r 0.44; Red Bull flips). It doesn't cost them lap time within the team (t -1.0),
+  so it looks like a deliberate energy strategy (harvest on the straights to deploy where it pays more).
+  Pre-registered test: Abu Dhabi (round 23) should show works teams above their customers again.
 - Bottom line: public data can be normalised to the FIA budget, but no single physical correction makes the
   energy model right; the totals stay a normalisation, the track-by-track visibility pattern is the result.
 
 Limits: harvest at part throttle in corners isn't counted; lift-and-coast harvest uses straight-line drag
 (corner-mode drag is higher, so coasting harvest is overstated); teams may not use the full race limit
 every lap; the battery use in quali (default 4 MJ) is an assumption (`--battery-mj`).
+
+
+## Step 2k - Whole-lap energy balance with fuel (races)
+Step 2j only sees deployment at full throttle. Step 2k balances the WHOLE lap and adds a second,
+independent number - the fuel (70 kg per race maximum, flow limit 3000 MJ/h, ~43 MJ per kg):
+
+    wheel work / drivetrain eff = engine (fuel per green lap x thermal efficiency) + deployed - harvested by the engine
+
+The battery must last the race, so the engine's own charging (super clipping) comes back out and nets to
+~zero. What's left - the EXCESS = wheel work / eff - engine - is the energy recovered off the throttle,
+mostly under braking. Tests that don't use the FIA energy limit:
+1. excess >= 0 (a car can't run on less than its fuel);
+2. excess <= recovery ceiling (only what the brakes absorb, at most 350 kW - both from the speed trace);
+3. across tracks the excess should rise with that ceiling.
+Adding the FIA race limit L splits the recharge: braking = excess + 10% of L (battery losses),
+engine-driven = L - braking, which is compared with Step 2j's speed-trace super-clip estimate (two
+independent methods). Engine efficiency per manufacturer follows the ADUO gap - at a fixed fuel ENERGY flow
+a weaker engine is a less efficient one.
+
+Assumptions, run as a grid: fuel burned 65-70 kg (68 central), thermal efficiency 0.44-0.50 (0.47 central,
+benchmark engine), drag between Step 2c's lower and upper bound; a safety-car lap burns ~40% of a racing
+lap. Wet races and broken race telemetry (Hungary) are left out.
+
+Wheel work is computed interval by interval from raw speeds (change in kinetic energy + drag + rolling) with
+no smoothing or clipping, so speed noise cancels (smoothed acceleration lost ~6% of the work in the
+synthetic test). Synthetic check with every true flow known: wheel work 2% low, excess 0.6 MJ low when the
+car is modelled right; with 12% unmodelled rotating mass the excess is 2.1 MJ low - the balance inherits the
+same "too light a car" bias Step 2j found, which test 1 will show.
+
+    python src\step2k_energy_balance.py --self-test
+    python src\step2k_energy_balance.py --cache-dir C:\f1cache
 
 
 ## Update after round 22 (Qatar)

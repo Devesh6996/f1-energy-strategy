@@ -506,14 +506,16 @@ def analyse(knob):
 
 
 # ----------------------------------------------------------------------------- synthetic check
-def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150.0, hz=4.0):
+def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150.0, hz=4.0, truth=False):
     """A made-up lap: full throttle with the MGU-K at the rules' cap, except near the end of the long
     straight where the car super-clips (harvests at full throttle) - so the true deployment depends on
     the speed trace; braking zones, slow corners and a lift-and-coast before one corner. Returns
-    telemetry like FastF1's car data and the true MGU-K deployment (MJ)."""
+    telemetry like FastF1's car data and the true MGU-K deployment (MJ); with truth=True also every true
+    energy flow over the lap (MJ) - used by Step 2k's self-test."""
     track = [(900, 90), (400, 150), (1100, 110), (300, 200), (700, 80), (500, 160)]   # straight m, corner km/h
     dt, eff = 0.01, s2.DRIVETRAIN_EFF
     v, x, t, used = 25.0, 0.0, 0.0, 0.0
+    tr = {"ice_mj": 0.0, "harvest_ice_mj": 0.0, "harvest_coast_mj": 0.0, "harvest_brake_mj": 0.0, "wheel_work_mj": 0.0}
     rec = []
     for i, (length, vc) in enumerate(track):
         nxt = track[(i + 1) % len(track)][1] / 3.6
@@ -523,9 +525,12 @@ def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150
             remaining = length - (x - start)
             if remaining <= brake_dist and v > nxt:
                 a, thr, brk = -38.0, 0.0, True
+                absorbed = (mu_true * mass * 38.0 * v - k * v ** 3 - s2.CRR * mass * s2.G * v) / 1000
+                tr["harvest_brake_mj"] += min(float(MGUK_HARVEST_KW), max(absorbed, 0.0)) * dt / 1000
             elif i == 2 and remaining <= brake_dist + 120 and v > nxt:      # lift and coast before corner 3
                 a = (-k * v ** 3 - s2.CRR * mass * s2.G * v - 200e3 / eff) / (mu_true * mass * v)
                 thr, brk = 0.0, False
+                tr["harvest_coast_mj"] += 200.0 * dt / 1000
             else:
                 clipping = i == 2 and (x - start) > clip_from * length
                 dep = 0.0 if clipping else float(s2.deployment_cap_kw(v * 3.6))
@@ -536,8 +541,14 @@ def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150
                     a = a_grip
                     need = v * (mu_true * mass * a + k * v ** 2 + s2.CRR * mass * s2.G) / eff / 1000
                     dep = min(dep, max(need - ice_kw, 0.0))
+                    ice_out = min(ice_kw, need)
+                else:
+                    ice_out = ice_kw
                 thr, brk = 100.0, False
                 used += dep * 1000 * dt
+                tr["ice_mj"] += ice_out * dt / 1000
+                tr["harvest_ice_mj"] += (superclip_kw if clipping else 0.0) * dt / 1000
+                tr["wheel_work_mj"] += v * (mu_true * mass * a + k * v ** 2 + s2.CRR * mass * s2.G) * dt / 1e6
             v = max(v + a * dt, 5.0)
             x += v * dt
             t += dt
@@ -545,6 +556,9 @@ def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150
         for _ in range(int(60 / max(v, 1) / dt)):                                # corner at constant speed
             x += v * dt
             t += dt
+            p_corner = (k * v ** 3 + s2.CRR * mass * s2.G * v) / 1000            # engine holds the speed
+            tr["ice_mj"] += p_corner / eff * dt / 1000
+            tr["wheel_work_mj"] += p_corner * dt / 1000
             rec.append((t, x, v * 3.6, 50.0, False))
     a = np.array(rec)
     idx = np.searchsorted(a[:, 0], np.arange(0, a[-1, 0], 1 / hz))
@@ -552,6 +566,9 @@ def synthetic_lap(k, mass, mu_true, ice_kw, rng, clip_from=0.7, superclip_kw=150
     tel = pd.DataFrame({"Time": pd.to_timedelta(s[:, 0] + rng.uniform(0, 0.02, len(s)), unit="s"),
                         "Distance": s[:, 1], "Speed": np.round(s[:, 2] + rng.normal(0, 0.4, len(s))),
                         "Throttle": s[:, 3], "Brake": s[:, 4].astype(bool), "nGear": 8, "RPM": 11000})
+    if truth:
+        tr["deploy_mj"] = used / 1e6
+        return tel, used / 1e6, tr
     return tel, used / 1e6
 
 
