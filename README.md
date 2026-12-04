@@ -697,6 +697,24 @@ same "too light a car" bias Step 2j found, which test 1 will show.
     python src\step2k_energy_balance.py --self-test
     python src\step2k_energy_balance.py --cache-dir C:\f1cache
 
+Step 2k findings (19 dry races; Hungary's broken race telemetry and Sao Paulo's wet qualifying left out):
+- Test 1 fails: with the central assumptions the excess is NEGATIVE at 16/19 tracks (median about -3 MJ per
+  lap) - the speed trace says the cars did less work than their fuel alone provides. Only 15% of the 27
+  assumption combinations pass. Test 3 fails too (excess vs recovery ceiling: Spearman -0.06).
+- The biggest unknown is drag (5.3 MJ swing per lap between Step 2c's bounds), then thermal efficiency (3.2),
+  then fuel (1.8).
+- Closing the balance needs about 1.2x the drag fitted on the straights (IQR 1.07-1.51; whole-lap CdA ~1.1-1.4,
+  a realistic figure) - except Monaco (2.3x) and Mexico (2.9x), where the fixed 68 kg fuel assumption is
+  most likely wrong.
+- The extra drag needed follows how little of the lap is flat out: Spearman -0.76 (p 0.0001; -0.76 without
+  Monaco and Mexico). Step 2j found the same pattern from the FIA limits (-0.71). Two methods with different
+  weak points agree that the speed-trace model misses work done away from the straights. Three explanations:
+  (a) the 2026 cars run more drag in corner mode than in straight-line mode (and rotating inertia) - explains
+  BOTH steps; (b) deployment at part throttle - explains Step 2j only; (c) teams burn less fuel at slow tracks
+  - explains Step 2k only. (a) is the simplest, but it isn't proven.
+- Works vs customers (Step 2j hypothesis): this method gives every car the same fuel per lap, so it can't
+  really test it; it shows -0.29 MJ (t -1.8), the opposite sign. Not supported here, not ruled out.
+
 
 ## Update after round 22 (Qatar)
 - Qatar's FIA document: qualifying recharge limit 6.5 MJ (the May forecast said 8), race 8.0 MJ; standard

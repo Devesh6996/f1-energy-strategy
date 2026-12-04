@@ -128,6 +128,9 @@ def process_event(year, rnd, pus, cond, race_laps, refresh):
     if c is not None and c.get("race_rain_share", 0) > RAIN_SHARE_MAX:
         print(f"Round {rnd:2d}: wet race ({c['race_rain_share']:.0%} of laps) - skipped")
         return
+    if c is not None and bool(c.get("wet_quali", False)):
+        print(f"Round {rnd:2d}: wet qualifying - skipped (drag is fitted on dry qualifying laps)")
+        return
     q = s2j.load(year, rnd, "Q")
     name = q.event["EventName"]
     lim = s2.event_limits(name)
@@ -199,6 +202,10 @@ def analyse():
     if bad:
         print(f"Broken race telemetry (braking > {s2j.BAD_BRAKE_RATIO}x qualifying) - left out: rounds {bad}")
         d = d[~d["round"].isin(bad)]
+    wet = s2j.wet_quali_rounds()
+    if wet & set(d["round"]):
+        print(f"Wet qualifying (drag fitted on wet laps) - left out: rounds {sorted(wet & set(d['round']))}")
+        d = d[~d["round"].isin(wet)]
     pd.set_option("display.width", 220)
 
     def per_round(fuel_kg, eff, tag):
@@ -283,6 +290,29 @@ def analyse():
         print("Step 2j predicted works teams HIGHER. Caveat: every car is given the same fuel per lap here, so")
         print("this difference comes from the speed trace (wheel work) - a team that really burns more fuel")
         print("per lap would look the same.")
+    print("\n" + "=" * 100 + "\nE. WHAT WOULD MAKE THE BALANCE CLOSE?  (drag needed vs drag fitted on the straights)\n" + "=" * 100)
+    x = central.copy()
+    x["drag_mj_per_k"] = (x["wheel_work_mj_hi"] - x["wheel_work_mj_lo"]) / (x["k_hi"] - x["k_lo"])
+    x["no_drag_mj"] = x["wheel_work_mj_lo"] - x["k_lo"] * x["drag_mj_per_k"]
+    x["k_needed"] = ((x["engine_mj"] + 0.5 * x["recovery_ceiling_mj"]) * s2.DRIVETRAIN_EFF - x["no_drag_mj"]) / x["drag_mj_per_k"]
+    x["drag_ratio"] = x["k_needed"] / x["k_hi"]
+    e = x.groupby(["round", "event"])[["k_hi", "k_needed", "drag_ratio"]].median().reset_index()
+    qf = sorted(SEASON_DIR.glob("[0-9][0-9]_Q_laps.csv"))
+    if qf:
+        ql = pd.concat([pd.read_csv(f) for f in qf], ignore_index=True)
+        best = ql.loc[ql.groupby(["round", "driver"])["lap_time_s"].idxmin()]
+        e = e.merge(best.groupby("round")["full_deploy_%"].median().rename("flat_out_%").reset_index(), on="round", how="left")
+    print("Drag needed for the excess to sit halfway up the recovery ceiling, vs the upper drag fitted on the")
+    print("fastest straights (Step 2c's k_hi, the car in straight-line mode):")
+    print(e.round(2).to_string(index=False))
+    print(f"median ratio {e['drag_ratio'].median():.2f} (IQR {e['drag_ratio'].quantile(.25):.2f}-{e['drag_ratio'].quantile(.75):.2f})")
+    if "flat_out_%" in e and e["flat_out_%"].notna().sum() >= 5:
+        rho, p = spearmanr(e["drag_ratio"], e["flat_out_%"], nan_policy="omit")
+        print(f"Extra drag needed vs share of the qualifying lap flat out: Spearman {rho:+.2f} (p {p:.4f}).")
+        print("Negative = the less of the lap is flat out, the more is missing - the same pattern Step 2j found from")
+        print("the FIA limits (-0.71), now from fuel. Caveat: teams also burn less fuel at slow tracks, which the")
+        print("fixed 68 kg assumption can't see and which pushes the same way.")
+    e.to_csv(ENERGY_DIR / "balance_drag_needed.csv", index=False)
     t.to_csv(ENERGY_DIR / "balance_by_round.csv", index=False)
     print(f"\nSaved: {ENERGY_DIR / 'balance_by_round.csv'}")
 
